@@ -26,6 +26,7 @@ import {
   trackParamsReferences,
 } from "../../util/references";
 import { resolveRelativeToEntry } from "../../util/resolve-relative-to-entry";
+import { finalizeResumeRepresentations } from "../../util/resume-representation";
 import { getCompatRuntimeFile, getRuntimePath } from "../../util/runtime";
 import { startSection } from "../../util/sections";
 import { sectionHasSetupStatements } from "../../util/setup-statements";
@@ -95,6 +96,7 @@ export default {
       // skipped, so skip finalization work that assumes an error-free template.
       if (hasAnalyzeErrors()) return;
       finalizeReferences();
+      finalizeResumeRepresentations();
       const programExtra = program.node.extra!;
       const paramsBinding = programExtra.binding;
       if (paramsBinding && !paramsBinding.pruned) {

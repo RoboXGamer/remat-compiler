@@ -107,6 +107,7 @@ export {
   _let,
   _let_change,
   _or,
+  _remat,
   _return,
   _return_change,
   _script,

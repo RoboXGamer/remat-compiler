@@ -344,4 +344,79 @@ describe("runtime-tags/translator-api", () => {
       assert.doesNotMatch(compileError("Foo bar=1"), /meant to be text/);
     });
   });
+
+  describe("experimental resume representations", () => {
+    const source = `static function derive(value) {
+  return value * 7 + 3;
+}
+<let/count=2/>
+<const/result=derive(count)/>
+<button onClick() { globalThis.value = result; }>Use</button>`;
+    const compile = (
+      output: "html" | "dom",
+      representation: "persist" | "rematerialize" | "auto",
+      pure?: true,
+      decisions?: Record<string, "persist" | "rematerialize">,
+    ) =>
+      compiler.compileSync(
+        source,
+        path.join(import.meta.dirname, "resume-representation.marko"),
+        {
+          ...baseConfig,
+          ast: true,
+          cache: new Map(),
+          output,
+          __experimentalResumeRepresentations: {
+            bindings: { result: { representation, pure } },
+            decisions,
+          },
+        },
+      );
+
+    it("keeps current persistence when explicitly selected", () => {
+      const html = compile("html", "persist");
+      const dom = compile("dom", "persist");
+      assert.doesNotMatch(dom.code, /_remat/);
+      assert.equal(
+        html.ast!.program.extra!.resumeRepresentationDecisions![0].selected,
+        "persist",
+      );
+    });
+
+    it("emits a first-class lazy reader after semantic liveness", () => {
+      const html = compile("html", "rematerialize", true);
+      const dom = compile("dom", "rematerialize", true);
+      const [decision] =
+        html.ast!.program.extra!.resumeRepresentationDecisions!;
+      assert.equal(decision.selected, "rematerialize");
+      assert.deepEqual(decision.inputs, ["count"]);
+      assert.match(dom.code, /_remat/);
+      assert.match(dom.code, /derive\(\$scope\./);
+    });
+
+    it("falls back to persistence when purity is not asserted", () => {
+      const dom = compile("dom", "rematerialize");
+      const [decision] = dom.ast!.program.extra!.resumeRepresentationDecisions!;
+      assert.equal(decision.selected, "persist");
+      assert.equal(decision.fallbackReason, "purity-not-asserted");
+      assert.doesNotMatch(dom.code, /_remat/);
+    });
+
+    it("uses a build-local auto decision and otherwise persists", () => {
+      const discovery = compile("dom", "auto", true);
+      const [fallback] =
+        discovery.ast!.program.extra!.resumeRepresentationDecisions!;
+      assert.equal(fallback.selected, "persist");
+      assert.equal(fallback.fallbackReason, "auto-no-rematerialize-decision");
+
+      const selected = compile("dom", "auto", true, {
+        [fallback.id]: "rematerialize",
+      });
+      const [decision] =
+        selected.ast!.program.extra!.resumeRepresentationDecisions!;
+      assert.equal(decision.id, fallback.id);
+      assert.equal(decision.selected, "rematerialize");
+      assert.match(selected.code, /_remat/);
+    });
+  });
 });

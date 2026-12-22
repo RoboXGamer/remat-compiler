@@ -8,6 +8,7 @@ import {
 import { type AccessorPrefix, AccessorProp } from "../../common/types";
 import { getSectionReturnValueIdentifier } from "../core/return";
 import { localsIdentifier, scopeIdentifier } from "../visitors/program";
+import { ResumeRepresentation } from "./constants/resume-representation";
 import { forEachIdentifier } from "./for-each-identifier";
 import { isForSelectorValue } from "./for-selector";
 import { generateUid, generateUidIdentifier } from "./generate-uid";
@@ -96,6 +97,12 @@ export interface Signal {
   prependStatements: t.Statement[] | undefined;
   buildAssignment:
     | ((valueSection: Section, value: t.Expression) => t.Expression | undefined)
+    | undefined;
+  rematerializer:
+    | {
+        identifier: t.Identifier;
+        value: t.Expression;
+      }
     | undefined;
 }
 
@@ -317,6 +324,7 @@ export function getSignal(
         extraArgs: undefined,
         prependStatements: undefined,
         buildAssignment: undefined,
+        rematerializer: undefined,
       }),
     );
 
@@ -450,6 +458,19 @@ export function initValue(binding: Binding, isLet = false) {
   }
 
   return signal;
+}
+
+export function addRematerializer(binding: Binding, value: t.Expression) {
+  if (binding.resumeRepresentation !== ResumeRepresentation.Rematerialize) {
+    return;
+  }
+
+  const signal = getSignal(binding.section, binding);
+  signal.referenced = true;
+  signal.rematerializer = {
+    identifier: generateUidIdentifier(`${binding.name}__read`),
+    value: t.cloneNode(value, true),
+  };
 }
 
 export function signalHasStatements(signal: Signal): boolean {
@@ -975,6 +996,10 @@ export function writeSignals(section: Section) {
       traverseReplace(value, "value", replaceRenderNode);
     }
 
+    if (signal.rematerializer) {
+      traverseReplace(signal.rematerializer, "value", replaceRenderNode);
+    }
+
     forEach(signal.intersection, writeSignal);
 
     let effectDeclarator: t.VariableDeclarator | undefined;
@@ -1061,6 +1086,25 @@ export function writeSignals(section: Section) {
 
     if (signalDeclaration) {
       signalStatements.push(signalDeclaration);
+    }
+    if (signal.rematerializer) {
+      const binding = signal.referencedBindings as Binding;
+      signalStatements.push(
+        t.variableDeclaration("const", [
+          t.variableDeclarator(
+            signal.rematerializer.identifier,
+            callRuntime(
+              "_remat",
+              getScopeAccessorLiteral(binding, true),
+              signal.identifier,
+              t.arrowFunctionExpression(
+                [scopeIdentifier],
+                signal.rematerializer.value,
+              ),
+            ),
+          ),
+        ]),
+      );
     }
     getProgram().node.body.push(...signalStatements);
 
@@ -1346,6 +1390,10 @@ export function writeHTMLResumeStatements(
   const writeSerializedBinding = (binding: Binding) => {
     const reason = getSerializeReason(section, binding);
     if (!reason) return;
+    if (binding.resumeRepresentation === ResumeRepresentation.Rematerialize) {
+      serializedLookup.delete(getScopeAccessor(binding));
+      return;
+    }
     if (binding.noSerialize) {
       serializedLookup.delete(getScopeAccessor(binding));
       return;

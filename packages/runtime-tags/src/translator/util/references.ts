@@ -7,6 +7,7 @@ import { toAccess } from "../../html/serializer";
 import { finalizeFunctionRegistry } from "../visitors/function";
 import { localsIdentifier, scopeIdentifier } from "../visitors/program";
 import * as BindingType from "./constants/binding-type";
+import { ResumeRepresentation } from "./constants/resume-representation";
 import { forEachIdentifierPath } from "./for-each-identifier";
 import { generateUid } from "./generate-uid";
 import { getAccessorPrefix } from "./get-accessor-enums";
@@ -125,6 +126,11 @@ export interface Binding {
   pruned: boolean | undefined;
   exposed: boolean;
   forcePersist: boolean;
+  resumeRepresentation: ResumeRepresentation;
+  resumeRepresentationRequested: ResumeRepresentation;
+  rematerializeInputs: ReferencedBindings;
+  resumeDecisionId: string | undefined;
+  resumeFallbackReason: string | undefined;
   // Extra ids reserved after `id` for derived accessors (eg TagVariableChange).
   reserveSize: number;
 }
@@ -252,6 +258,11 @@ export function createBinding(
     pruned: undefined,
     exposed: false,
     forcePersist: false,
+    resumeRepresentation: ResumeRepresentation.Persist,
+    resumeRepresentationRequested: ResumeRepresentation.Persist,
+    rematerializeInputs: undefined,
+    resumeDecisionId: undefined,
+    resumeFallbackReason: undefined,
     reserveSize: 0,
   };
 
@@ -1541,6 +1552,33 @@ export function setBindingDownstream(
   }
 }
 
+export function getBindingValueReferencedBindings(binding: Binding) {
+  const exprs = getBindingValueExprs().get(binding);
+  let referencedBindings: ReferencedBindings;
+  if (exprs && exprs !== true) {
+    forEach(exprs, (expr) => {
+      referencedBindings = bindingUtil.union(
+        referencedBindings,
+        getCanonicalExtra(expr).referencedBindings,
+      );
+    });
+  }
+  if (!referencedBindings) {
+    for (const input of getBindings()) {
+      for (const read of input.reads) {
+        if (bindingUtil.has(getCanonicalExtra(read).downstream, binding)) {
+          referencedBindings = bindingUtil.add(
+            referencedBindings,
+            getCanonicalBinding(input),
+          );
+          break;
+        }
+      }
+    }
+  }
+  return referencedBindings;
+}
+
 const [getResolvedSources] = createProgramState(() => new Set<Binding>());
 const [getBindingValueExprs] = createProgramState(
   () => new Map<Binding, boolean | Opt<t.NodeExtra>>(),
@@ -2133,6 +2171,26 @@ export function getReadReplacement(
               [getScopeExpression(extra.section!, readBinding.section)],
             );
           }
+        } else if (
+          readBinding.resumeRepresentation ===
+            ResumeRepresentation.Rematerialize &&
+          signal?.referencedBindings === readBinding
+        ) {
+          replacement = createScopeReadExpression(readBinding, extra.section);
+        } else if (
+          readBinding.resumeRepresentation ===
+            ResumeRepresentation.Rematerialize &&
+          getSignals(readBinding.section).get(readBinding)?.rematerializer
+        ) {
+          replacement = t.callExpression(
+            getSignals(readBinding.section).get(readBinding)!.rematerializer!
+              .identifier,
+            [
+              extra.section
+                ? getScopeExpression(extra.section, readBinding.section)
+                : scopeIdentifier,
+            ],
+          );
         } else if (!isOptimize() && read.ownVar) {
           replacement = callRuntime(
             "_assert_init",

@@ -96,6 +96,20 @@ export function _const<T>(
   }) as Signal<T>;
 }
 
+export function _remat<T>(
+  valueAccessor: EncodedAccessor,
+  signal: Signal<T>,
+  compute: (scope: Scope) => T,
+) {
+  if (!MARKO_DEBUG) valueAccessor = decodeAccessor(valueAccessor as number);
+  return (scope: Scope) => {
+    if (valueAccessor in scope) return scope[valueAccessor] as T;
+    const value = compute(scope);
+    signal(scope, value);
+    return value;
+  };
+}
+
 export function _or(
   id: number,
   fn: SignalFn,

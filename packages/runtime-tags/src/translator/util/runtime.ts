@@ -51,6 +51,7 @@ const pureDOMFunctions = new Set<string>([
   "_let",
   "_let_change",
   "_const",
+  "_remat",
   "_load_signal",
   "_load_setup",
   "_load_template",

@@ -17,7 +17,7 @@ import {
 import runtimeInfo from "../util/runtime-info";
 import { getOrCreateSection, getSection } from "../util/sections";
 import { addSetupExpr } from "../util/setup-statements";
-import { addValue, initValue } from "../util/signals";
+import { addRematerializer, addValue, initValue } from "../util/signals";
 import translateVar from "../util/translate-var";
 
 export default {
@@ -100,6 +100,7 @@ export default {
 
         if (varBinding && !varBinding.upstreamAlias) {
           const derivation = initValue(varBinding)!;
+          addRematerializer(varBinding, value);
           addValue(section, value.extra?.referencedBindings, derivation, value);
         }
       } else {
